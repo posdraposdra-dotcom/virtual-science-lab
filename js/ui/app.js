@@ -1,3 +1,4 @@
+
 /* js/ui/app.js
  * Frontend state and event controller for the virtual chemistry lab.
  * Pure JavaScript — no bundler or external dependencies.
@@ -51,6 +52,7 @@
   const state = {
     vesselType: "beaker",
     selectedChemId: null,
+    selectedToolId: null,
     defaultMassG: 5.0,
     isPouring: false,
     speedMultiplier: 1,
@@ -89,7 +91,8 @@
       $('[data-action="pour"]'),
 
     drawer: $(".tool-drawer"),
-    drawerToggle: $(".tool-drawer-toggle") ||
+    drawerToggle: $("#drawerToggle") ||
+      $(".tool-drawer-toggle") ||
       $(".drawer-arrow") ||
       $('[data-action="toggle-drawer"]'),
 
@@ -186,6 +189,11 @@
       dom.scaleHud.style.display = state.selectedChemId
         ? ""
         : "none";
+
+      dom.scaleHud.classList.toggle(
+        "visible",
+        Boolean(state.selectedChemId)
+      );
     }
 
     if (dom.massInput) {
@@ -240,18 +248,71 @@
   // Vessel and chemical selection
   // --------------------------------------------------
 
+  function updateSelectedDrawerItem() {
+    if (!dom.chemicalList) return;
+
+    $$(".chemical-item, .tool-item, [data-chem-id], [data-tool-id]",
+      dom.chemicalList
+    ).forEach(element => {
+      const chemId = element.dataset.chemId;
+      const toolId = element.dataset.toolId;
+
+      const selected =
+        (chemId !== undefined &&
+          String(chemId) === String(state.selectedChemId)) ||
+        (toolId !== undefined &&
+          String(toolId) === String(state.selectedToolId));
+
+      element.classList.toggle("selected", selected);
+      element.setAttribute("aria-pressed", String(selected));
+    });
+  }
+
   function selectChemical(id) {
     const chemical = getChemical(id);
     if (!chemical) return;
 
     state.selectedChemId = chemical.id;
+    state.selectedToolId = null;
 
     updateScaleHUD();
+    updateSelectedDrawerItem();
+
     renderChemicalList();
 
     document.dispatchEvent(
       new CustomEvent("chem:selectionChanged", {
         detail: { chemical, state }
+      })
+    );
+  }
+
+  function selectTool(id) {
+    const tool = getTools().find(
+      item => String(item.id) === String(id)
+    );
+
+    if (!tool) return;
+
+    state.selectedToolId = tool.id;
+    state.selectedChemId = null;
+
+    updateScaleHUD();
+    updateSelectedDrawerItem();
+
+    renderChemicalList();
+
+    if (tool.id === "heater") {
+      setHeater(!state.heaterOn);
+    }
+
+    if (tool.id === "stirrer") {
+      setStirrer(!state.stirrerOn);
+    }
+
+    document.dispatchEvent(
+      new CustomEvent("chem:toolSelected", {
+        detail: { tool, state }
       })
     );
   }
@@ -454,7 +515,6 @@
       on(target, "touchcancel", handlePourPointerUp);
     });
 
-    // Prevent context menu during long press.
     on(dom.pourButton, "contextmenu", event => {
       event.preventDefault();
     });
@@ -462,9 +522,6 @@
     on(document, "pointerup", handlePourPointerUp);
     on(document, "pointercancel", handlePourPointerUp);
     on(window, "blur", handlePourPointerUp);
-
-    // Canvas and button taps are handled by pointerdown.
-    // A short tap therefore adds exactly one portion.
   }
 
   // --------------------------------------------------
@@ -472,33 +529,35 @@
   // --------------------------------------------------
 
   function toggleDrawer(force) {
-    state.drawerOpen = typeof force === "boolean"
+    const nextState = typeof force === "boolean"
       ? force
       : !state.drawerOpen;
 
-    if (dom.drawer) {
-      dom.drawer.classList.toggle(
-        "open",
-        state.drawerOpen
-      );
+    state.drawerOpen = nextState;
 
+    const value = String(nextState);
+
+    if (dom.drawer) {
+      dom.drawer.dataset.open = value;
+      dom.drawer.classList.toggle("open", nextState);
+      dom.drawer.setAttribute("aria-expanded", value);
       dom.drawer.setAttribute(
-        "aria-expanded",
-        String(state.drawerOpen)
+        "aria-hidden",
+        String(!nextState)
       );
     }
 
     if (dom.drawerToggle) {
-      dom.drawerToggle.classList.toggle(
-        "active",
-        state.drawerOpen
-      );
-
+      dom.drawerToggle.dataset.open = value;
+      dom.drawerToggle.classList.toggle("active", nextState);
+      dom.drawerToggle.setAttribute("aria-expanded", value);
       dom.drawerToggle.setAttribute(
-        "aria-expanded",
-        String(state.drawerOpen)
+        "aria-label",
+        nextState ? "Close tool drawer" : "Open tool drawer"
       );
     }
+
+    return state.drawerOpen;
   }
 
   function setCategory(category) {
@@ -541,6 +600,11 @@
       return item.type === "tool";
     }
 
+    if (state.activeCategory === "vessels") {
+      return item.type === "vessel" ||
+        category === "vessels";
+    }
+
     return category === state.activeCategory ||
       String(item.type || "").toLowerCase() ===
       state.activeCategory;
@@ -550,13 +614,33 @@
     const element = document.createElement("button");
 
     element.type = "button";
-    element.className = "chemical-item";
 
-    if (String(item.id) === String(state.selectedChemId)) {
-      element.classList.add("selected");
+    const isTool = item.type === "tool";
+    const isVessel = item.type === "vessel" ||
+      item.category === "vessels";
+
+    element.className = isTool
+      ? "chemical-item tool-item"
+      : "chemical-item";
+
+    if (isTool) {
+      element.dataset.toolId = item.id;
+    } else if (isVessel) {
+      element.dataset.vessel = item.id;
+    } else {
+      element.dataset.chemId = item.id;
     }
 
-    element.dataset.chemId = item.id;
+    const selected =
+      (!isTool && !isVessel &&
+        String(item.id) === String(state.selectedChemId)) ||
+      (isTool &&
+        String(item.id) === String(state.selectedToolId)) ||
+      (isVessel &&
+        String(item.id) === String(state.vesselType));
+
+    element.classList.toggle("selected", selected);
+    element.setAttribute("aria-pressed", String(selected));
 
     const name = document.createElement("span");
     name.className = "chemical-name";
@@ -583,10 +667,6 @@
 
       element.appendChild(formula);
     }
-
-    on(element, "click", () => {
-      selectChemical(item.id);
-    });
 
     return element;
   }
@@ -616,28 +696,93 @@
       return;
     }
 
+    const fragment = document.createDocumentFragment();
+
     items.forEach(item => {
-      dom.chemicalList.appendChild(
-        createListItem(item)
-      );
+      fragment.appendChild(createListItem(item));
     });
+
+    dom.chemicalList.appendChild(fragment);
+  }
+
+  // Event delegation: one click listener handles all
+  // chemical and tool buttons, including dynamically
+  // rendered drawer items.
+  function handleDrawerItemClick(event) {
+    const item = event.target.closest(
+      ".chemical-item, .tool-item, [data-chem-id], [data-tool-id], [data-vessel]"
+    );
+
+    if (!item || !dom.chemicalList.contains(item)) return;
+
+    if (item.dataset.chemId !== undefined) {
+      selectChemical(item.dataset.chemId);
+      return;
+    }
+
+    if (item.dataset.toolId !== undefined) {
+      selectTool(item.dataset.toolId);
+      return;
+    }
+
+    if (item.dataset.vessel !== undefined) {
+      selectVessel(item.dataset.vessel);
+      updateSelectedDrawerItem();
+    }
   }
 
   function bindDrawer() {
-    on(dom.drawerToggle, "click", () => {
-      toggleDrawer();
-    });
+    // Prevent duplicate event binding.
+    if (dom.drawerToggle &&
+        !dom.drawerToggle.dataset.drawerBound) {
+      dom.drawerToggle.dataset.drawerBound = "true";
+
+      on(dom.drawerToggle, "click", event => {
+        event.preventDefault();
+        event.stopPropagation();
+        toggleDrawer();
+      });
+    }
+
+    // Event delegation prevents repeated listeners
+    // when the drawer contents are re-rendered.
+    if (dom.chemicalList &&
+        !dom.chemicalList.dataset.itemsBound) {
+      dom.chemicalList.dataset.itemsBound = "true";
+
+      on(
+        dom.chemicalList,
+        "click",
+        handleDrawerItemClick
+      );
+    }
 
     dom.categoryTabs.forEach(tab => {
+      if (tab.dataset.categoryBound) return;
+
+      tab.dataset.categoryBound = "true";
+
       on(tab, "click", () => {
         setCategory(tab.dataset.category || "all");
       });
     });
 
-    on(dom.searchInput, "input", event => {
-      state.searchQuery = event.target.value || "";
-      renderChemicalList();
-    });
+    if (dom.searchInput &&
+        !dom.searchInput.dataset.searchBound) {
+      dom.searchInput.dataset.searchBound = "true";
+
+      on(dom.searchInput, "input", event => {
+        state.searchQuery = event.target.value || "";
+        renderChemicalList();
+      });
+    }
+
+    // Sync initial drawer state.
+    const initialOpen = dom.drawer
+      ? dom.drawer.dataset.open === "true"
+      : false;
+
+    toggleDrawer(initialOpen);
 
     renderChemicalList();
   }
@@ -878,7 +1023,6 @@
 
     const scaledDelta = deltaTime * state.speedMultiplier;
 
-    // Continuous pouring.
     if (state.isPouring && state.pourPointerActive) {
       if (timestamp - state.lastPourTime >= state.pourInterval) {
         addChemical(state.defaultMassG);
@@ -886,7 +1030,6 @@
       }
     }
 
-    // Physics and chemical reactions.
     if (typeof ChemEngine.stepSimulation === "function") {
       try {
         const result = ChemEngine.stepSimulation(
@@ -918,7 +1061,6 @@
       }
     }
 
-    // Render laboratory canvas.
     if (typeof LabCanvas.render === "function") {
       try {
         LabCanvas.render(state.vessel, {
@@ -1004,6 +1146,7 @@
       state,
 
       selectChemical,
+      selectTool,
       selectVessel,
 
       pour: pourOnce,
@@ -1033,6 +1176,8 @@
           cancelAnimationFrame(state.animationFrame);
           state.animationFrame = null;
         }
+
+        window.__CHEM_LAB_APP_INITIALIZED__ = false;
       }
     };
 
