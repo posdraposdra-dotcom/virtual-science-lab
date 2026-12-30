@@ -261,7 +261,12 @@ body.has-chemical .scale-hud {
   transition: transform var(--ease);
   pointer-events: none;
 }
-
+.tool-drawer[data-open="true"],
+.tool-drawer.is-open,
+.tool-drawer.open {
+  transform: translateX(0);
+  pointer-events: auto;
+}
 .tool-drawer.is-open {
   transform: translateX(0);
 }
